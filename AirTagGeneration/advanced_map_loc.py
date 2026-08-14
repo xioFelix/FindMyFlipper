@@ -4,6 +4,7 @@ import folium
 from folium.plugins import AntPath
 from datetime import datetime
 import os
+from cores.secure_storage import protect_private_file
 
 
 def format_time(seconds):
@@ -75,6 +76,7 @@ if not df.empty:
         counter += 1
         
     m.save(filename)
+    protect_private_file(filename)
     print(f"map info generated! Open '{filename}' in a web browser to view.")
 
 else:

@@ -5,6 +5,7 @@ import os
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
+from secure_storage import ensure_private_directory, write_private_text
 
 parser = argparse.ArgumentParser()
 parser.add_argument('-n', '--nkeys', help='number of keys to generate', type=int, default=1)
@@ -17,8 +18,7 @@ if args.yaml:
     yaml = open(args.yaml + '.yaml', 'w')
     yaml.write('  keys:\n')
 
-if not os.path.exists('keys'):
-    os.makedirs('keys')
+ensure_private_directory('keys')
 
 for i in range(args.nkeys):
     while True:
@@ -49,12 +49,12 @@ for i in range(args.nkeys):
             else:
                 fname = '%s.keys' % s256_b64[:7]
 
-            #mkdir keys
-
-            with open(f"keys/{fname}", 'w') as f:
-                f.write('Private key: %s\n' % private_key_b64)
-                f.write('Advertisement key: %s\n' % public_key_b64)
-                f.write('Hashed adv key: %s\n' % s256_b64)
+            key_contents = (
+                'Private key: %s\n' % private_key_b64
+                + 'Advertisement key: %s\n' % public_key_b64
+                + 'Hashed adv key: %s\n' % s256_b64
+            )
+            write_private_text(f"keys/{fname}", key_contents)
 
             if args.yaml:
                 yaml.write('    - "%s"\n' % public_key_b64)

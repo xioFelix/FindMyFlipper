@@ -10,6 +10,7 @@ import struct
 import requests
 from Decryptor import Decryptor
 from cores.pypush_gsa_icloud import icloud_login_mobileme, generate_anisette_headers
+from cores.secure_storage import ensure_private_directory, protect_private_file, write_private_json
 
 
 def decode_tag(data):
@@ -22,7 +23,9 @@ def decode_tag(data):
 
 def getAuth(regenerate=False, second_factor='sms'):
     CONFIG_PATH = os.path.dirname(os.path.realpath(__file__)) + "/keys/auth.json"
+    ensure_private_directory(os.path.dirname(CONFIG_PATH))
     if os.path.exists(CONFIG_PATH) and not regenerate:
+        protect_private_file(CONFIG_PATH)
         with open(CONFIG_PATH, "r") as f:
             j = json.load(f)
     else:
@@ -30,8 +33,7 @@ def getAuth(regenerate=False, second_factor='sms'):
         j = {'dsid': mobileme['dsid'],
              'searchPartyToken': mobileme['delegates']['com.apple.mobileme']['service-data']['tokens'][
                  'searchPartyToken']}
-        with open(CONFIG_PATH, "w") as f:
-            json.dump(j, f)
+        write_private_json(CONFIG_PATH, j)
     return (j['dsid'], j['searchPartyToken'])
 
 
@@ -46,13 +48,17 @@ if __name__ == "__main__":
                             action='store_true')
         args = parser.parse_args()
 
-        sq3db = sqlite3.connect(os.path.dirname(os.path.realpath(__file__)) + '/keys/reports.db')
+        reports_db_path = os.path.dirname(os.path.realpath(__file__)) + '/keys/reports.db'
+        ensure_private_directory(os.path.dirname(reports_db_path))
+        sq3db = sqlite3.connect(reports_db_path)
+        protect_private_file(reports_db_path)
         sq3 = sq3db.cursor()
 
         privkeys = {}
         names = {}
         for keyfile in glob.glob(os.path.dirname(os.path.realpath(__file__)) + '/keys/' + args.prefix + '*.keys'):
             # read key files generated with generate_keys.py
+            protect_private_file(keyfile)
             with open(keyfile) as f:
                 hashed_adv = priv = ''
                 name = os.path.basename(keyfile)[len(args.prefix):-5]
@@ -77,8 +83,10 @@ if __name__ == "__main__":
                           auth=getAuth(regenerate=args.regen,
                                        second_factor='trusted_device' if args.trusteddevice else 'sms'),
                           headers=generate_anisette_headers(),
-                          json=data)
-        res = json.loads(r.content.decode())['results']
+                          json=data,
+                          timeout=30)
+        r.raise_for_status()
+        res = r.json()['results']
         print(f'{r.status_code}: {len(res)} reports received.')
 
         ordered = []
@@ -112,8 +120,10 @@ if __name__ == "__main__":
 
                 # SQL Injection Mitigation
                 query = "INSERT OR REPLACE INTO reports VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-                parameters = (names[report['id']], timestamp, report['datePublished'], report['payload'], report['id'],
-                              report['statusCode'], str(tag['lat']), str(tag['lon']), tag['conf'])
+                # Apple may omit optional report metadata such as datePublished/statusCode.
+                # Keep the successfully decrypted report and store NULL for missing metadata.
+                parameters = (names[report['id']], timestamp, report.get('datePublished'), report['payload'], report['id'],
+                              report.get('statusCode'), str(tag['lat']), str(tag['lon']), tag['conf'])
                 sq3.execute(query, parameters)
 
         print(f'{len(ordered)} reports used.')
@@ -122,7 +132,6 @@ if __name__ == "__main__":
         print(f'found:   {list(found)}')
         print(f'missing: {[key for key in names.values() if key not in found]}')
         
-        res = json.loads(r.content.decode())['results']
         if r.status_code == 200 and len(res) == 0:
             print()
             print("No reports have been uploaded yet. Bring your Flipper to a more populated area and try again.")

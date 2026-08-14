@@ -3,6 +3,7 @@ import os
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
+from cores.secure_storage import ensure_private_directory, write_private_text
 
 
 def advertisement_template():
@@ -45,8 +46,7 @@ def main():
     prefix = input("Enter a name for the keyfiles (optional, press enter to skip): ")
     print()
 
-    if not os.path.exists("keys"):
-        os.makedirs("keys")
+    ensure_private_directory("keys")
 
     for i in range(nkeys):
         while True:
@@ -96,14 +96,16 @@ def main():
                 print("To get location reports follow the steps in the LocationReports folder of my repo!")
                 print()
 
-                with open(f"keys/{fname}", "w") as f:
-                    f.write(f"Private key: {private_key_b64}\n")
-                    f.write(f"Advertisement key: {public_key_b64}\n")
-                    f.write(f"Hashed adv key: {s256_b64}\n")
-                    f.write(f"Private key (Hex): {private_key_hex}\n")
-                    f.write(f"Advertisement key (Hex): {public_key_hex}\n")
-                    f.write(f"MAC: {mac}\n")
-                    f.write(f"Payload: {payload}\n")
+                key_contents = (
+                    f"Private key: {private_key_b64}\n"
+                    f"Advertisement key: {public_key_b64}\n"
+                    f"Hashed adv key: {s256_b64}\n"
+                    f"Private key (Hex): {private_key_hex}\n"
+                    f"Advertisement key (Hex): {public_key_hex}\n"
+                    f"MAC: {mac}\n"
+                    f"Payload: {payload}\n"
+                )
+                write_private_text(f"keys/{fname}", key_contents)
                 print("Keys file saved to:", os.path.abspath(f"keys/{fname}"))
                 print()
                 break

@@ -19,6 +19,7 @@ from fastapi.params import Query, File
 from fastapi.responses import JSONResponse
 from request_reports import getAuth
 from cores.pypush_gsa_icloud import icloud_login_mobileme, generate_anisette_headers
+from cores.secure_storage import ensure_private_directory, protect_private_file, write_private_json
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.backends import default_backend
 from Decryptor import Decryptor
@@ -36,7 +37,9 @@ app = FastAPI(
 app.last_publish_time = 0
 
 CONFIG_PATH = os.path.dirname(os.path.realpath(__file__)) + "/keys/auth.json"
+ensure_private_directory(os.path.dirname(CONFIG_PATH))
 if os.path.exists(CONFIG_PATH):
+    protect_private_file(CONFIG_PATH)
     with open(CONFIG_PATH, "r") as f:
         j = json.load(f)
 else:
@@ -44,13 +47,14 @@ else:
     j = {'dsid': mobileme['dsid'],
          'searchPartyToken': mobileme['delegates']['com.apple.mobileme']['service-data']['tokens'][
              'searchPartyToken']}
-    with open(CONFIG_PATH, "w") as f:
-        json.dump(j, f)
+    write_private_json(CONFIG_PATH, j)
 
 dsid = j['dsid']
 searchPartyToken = j['searchPartyToken']
 
-sq3db = sqlite3.connect(os.path.dirname(os.path.realpath(__file__)) + '/keys/reports.db')
+reports_db_path = os.path.dirname(os.path.realpath(__file__)) + '/keys/reports.db'
+sq3db = sqlite3.connect(reports_db_path)
+protect_private_file(reports_db_path)
 _sq3 = sq3db.cursor()
 
 # SQL query to create a table named 'report' if it does not exist
@@ -155,9 +159,11 @@ def get_report_from_upstream(advertisement_keys: str, hours: int) -> {}:
     r = requests.post("https://gateway.icloud.com/acsnservice/fetch",
                       auth=(dsid, searchPartyToken),
                       headers=generate_anisette_headers(),
-                      json=data)
+                      json=data,
+                      timeout=30)
+    r.raise_for_status()
 
-    return json.loads(r.content.decode(encoding='utf-8'))
+    return r.json()
 
 
 @app.post("/SingleDeviceEncryptedReports/", summary="Retrieve reports for one device at a time.")
@@ -178,9 +184,11 @@ async def single_device_encrypted_reports(
     r = requests.post("https://gateway.icloud.com/acsnservice/fetch",
                       auth=(dsid, searchPartyToken),
                       headers=generate_anisette_headers(),
-                      json=data)
+                      json=data,
+                      timeout=30)
+    r.raise_for_status()
 
-    return json.loads(r.content.decode(encoding='utf-8'))
+    return r.json()
 
 
 @app.post("/MultipleDeviceEncryptedReports/", summary="Retrieve reports for multiple devices at a time.")
@@ -360,10 +368,10 @@ def sync_latest_decrypted_reports():
                 # id_short TEXT, timestamp INTEGER, datePublished INTEGER, payload TEXT,
                 # id TEXT, statusCode INTEGER, lat TEXT, lon TEXT, conf INTEGER
 
-                logging.debug(report)
-                logging.debug(clear_text)
+                logging.debug("Decrypted report for id prefix %s", report["id"][:7])
                 query = "INSERT OR REPLACE INTO reports VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-                parameters = (report["id"][:7], clear_text['timestamp'], report['datePublished'], report['payload'],
+                # Apple may omit datePublished; decrypted location data is still valid.
+                parameters = (report["id"][:7], clear_text['timestamp'], report.get('datePublished'), report['payload'],
                               report['id'], clear_text['status'], clear_text['lat'], clear_text['lon'],
                               clear_text['confidence'])
                 _sq3.execute(query, parameters)

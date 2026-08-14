@@ -22,10 +22,6 @@ DEVICE_ID = uuid.uuid4()
 srp.rfc5054_enable()
 srp.no_username_in_x()
 
-# Disable SSL Warning
-import urllib3
-
-# urllib3.disable_warnings()
 
 ANISETTE_URL = 'http://localhost:6969'  # https://github.com/Dadoum/anisette-v3-server
 
@@ -60,8 +56,9 @@ def icloud_login_mobileme(username='', password='', second_factor='sms'):
         auth=(username, pet),
         data=data,
         headers=headers,
-        verify=False,
+        timeout=15,
     )
+    r.raise_for_status()
 
     return plist.loads(r.content)
 
@@ -141,9 +138,9 @@ def gsa_authenticated_request(parameters):
         "https://gsa.apple.com/grandslam/GsService2",
         headers=headers,
         data=plist.dumps(body),
-        verify=False,
         timeout=5,
     )
+    resp.raise_for_status()
 
     return plist.loads(resp.content)["Response"]
 
@@ -188,7 +185,9 @@ def generate_anisette_headers():
              "X-Apple-I-MD-M": base64.b64encode(bytes(otp.machine_identifier)).decode()}
     except ImportError:
         print(f'pyprovision is not installed, querying {ANISETTE_URL} for an anisette server')
-        h = json.loads(requests.get(ANISETTE_URL, timeout=5).text)
+        response = requests.get(ANISETTE_URL, timeout=5)
+        response.raise_for_status()
+        h = response.json()
         a = {"X-Apple-I-MD": h["X-Apple-I-MD"], "X-Apple-I-MD-M": h["X-Apple-I-MD-M"]}
     a.update(generate_meta_headers(user_id=USER_ID, device_id=DEVICE_ID))
     return a
@@ -254,12 +253,12 @@ def trusted_second_factor(dsid, idms_token):
     # This will trigger the 2FA prompt on trusted devices
     # We don't care about the response, it's just some HTML with a form for entering the code
     # Easier to just use a text prompt
-    requests.get(
+    trigger = requests.get(
         "https://gsa.apple.com/auth/verify/trusteddevice",
         headers=headers,
-        verify=False,
         timeout=10,
     )
+    trigger.raise_for_status()
 
     # Prompt for the 2FA code. It's just a string like '123456', no dashes or spaces
     code = getpass("Enter 2FA code: ")
@@ -269,18 +268,17 @@ def trusted_second_factor(dsid, idms_token):
     resp = requests.get(
         "https://gsa.apple.com/grandslam/GsService2/validate",
         headers=headers,
-        verify=False,
         timeout=10,
     )
-    if resp.ok:
-        print("2FA successful")
+    resp.raise_for_status()
+    print("2FA successful")
 
 
 def sms_second_factor(dsid, idms_token):
     identity_token = base64.b64encode((dsid + ":" + idms_token).encode()).decode()
 
     # TODO: Actually do this request to get user prompt data
-    # a = requests.get("https://gsa.apple.com/auth", verify=False)
+    # a = requests.get("https://gsa.apple.com/auth", timeout=10)
     # This request isn't strictly necessary though, 
     # and most accounts should have their id 1 SMS, if not contribute ;)
 
@@ -301,13 +299,13 @@ def sms_second_factor(dsid, idms_token):
     # This will send the 2FA code to the user's phone over SMS
     # We don't care about the response, it's just some HTML with a form for entering the code
     # Easier to just use a text prompt
-    t = requests.put(
+    trigger = requests.put(
         "https://gsa.apple.com/auth/verify/phone/",
         json=body,
         headers=headers,
-        verify=False,
         timeout=5
     )
+    trigger.raise_for_status()
     # Prompt for the 2FA code. It's just a string like '123456', no dashes or spaces
     code = input("Enter 2FA code: ")
 
@@ -318,8 +316,7 @@ def sms_second_factor(dsid, idms_token):
         "https://gsa.apple.com/auth/verify/phone/securitycode",
         json=body,
         headers=headers,
-        verify=False,
         timeout=5,
     )
-    if resp.ok:
-        print("2FA successful")
+    resp.raise_for_status()
+    print("2FA successful")

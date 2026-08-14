@@ -7,10 +7,12 @@ import json
 import os
 import sqlite3
 import struct
+import sys
 import requests
 import subprocess
 from Decryptor import Decryptor
 from cores.pypush_gsa_icloud import icloud_login_mobileme, generate_anisette_headers
+from cores.secure_storage import ensure_private_directory, protect_private_file, write_private_json
 script_name = 'advanced_map_loc.py'
 
 
@@ -23,15 +25,16 @@ def decode_tag(data):
 
 def getAuth(regenerate=False, second_factor='sms'):
     CONFIG_PATH = os.path.dirname(os.path.realpath(__file__)) + "/keys/auth.json"
+    ensure_private_directory(os.path.dirname(CONFIG_PATH))
     if os.path.exists(CONFIG_PATH) and not regenerate:
+        protect_private_file(CONFIG_PATH)
         with open(CONFIG_PATH, "r") as f:
             j = json.load(f)
     else:
         mobileme = icloud_login_mobileme(second_factor=second_factor)
         j = {'dsid': mobileme['dsid'],
              'searchPartyToken': mobileme['delegates']['com.apple.mobileme']['service-data']['tokens']['searchPartyToken']}
-        with open(CONFIG_PATH, "w") as f:
-            json.dump(j, f)
+        write_private_json(CONFIG_PATH, j)
     return (j['dsid'], j['searchPartyToken'])
 
 if __name__ == "__main__":
@@ -43,12 +46,16 @@ if __name__ == "__main__":
         parser.add_argument('-t', '--trusteddevice', help='use trusted device for 2FA instead of SMS', action='store_true')
         args = parser.parse_args()
 
-        sq3db = sqlite3.connect(os.path.dirname(os.path.realpath(__file__)) + '/keys/reports.db')
+        reports_db_path = os.path.dirname(os.path.realpath(__file__)) + '/keys/reports.db'
+        ensure_private_directory(os.path.dirname(reports_db_path))
+        sq3db = sqlite3.connect(reports_db_path)
+        protect_private_file(reports_db_path)
         sq3 = sq3db.cursor()
 
         privkeys = {}
         names = {}
         for keyfile in glob.glob(os.path.dirname(os.path.realpath(__file__)) + '/keys/' + args.prefix + '*.keys'):
+            protect_private_file(keyfile)
             with open(keyfile) as f:
                 hashed_adv = priv = ''
                 name = os.path.basename(keyfile)[len(args.prefix):-5]
@@ -72,11 +79,11 @@ if __name__ == "__main__":
                           auth=getAuth(regenerate=args.regen,
                                        second_factor='trusted_device' if args.trusteddevice else 'sms'),
                           headers=generate_anisette_headers(),
-                          json=data)
-        res = json.loads(r.content.decode())['results']
+                          json=data,
+                          timeout=30)
+        r.raise_for_status()
+        res = r.json()['results']
         print(f'{r.status_code}: {len(res)} reports received.')
-        res = json.loads(r.content.decode())['results']
-
         ordered = []
         found = set()
         sq3.execute('''CREATE TABLE IF NOT EXISTS reports (
@@ -102,8 +109,10 @@ if __name__ == "__main__":
 
                 # SQL Injection Mitigation
                 query = "INSERT OR REPLACE INTO reports VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-                parameters = (names[report['id']], timestamp, report['datePublished'], report['payload'], report['id'],
-                              report['statusCode'], str(tag['lat']), str(tag['lon']), tag['conf'])
+                # Apple may omit optional report metadata such as datePublished/statusCode.
+                # Keep the successfully decrypted report and store NULL for missing metadata.
+                parameters = (names[report['id']], timestamp, report.get('datePublished'), report['payload'], report['id'],
+                              report.get('statusCode'), str(tag['lat']), str(tag['lon']), tag['conf'])
                 sq3.execute(query, parameters)
 
         print(f'{len(ordered)} reports used.')
@@ -123,12 +132,11 @@ if __name__ == "__main__":
         else:
             print("Reports have been successfully retrieved.")
             # Exporting the processed data to a JSON file
-            with open("data.json", "w") as json_file:
-                json.dump(ordered, json_file, indent=4)
+            write_private_json("data.json", ordered, indent=4)
             
             print("Data has been successfully exported to 'data.json'.")
 
-            result = subprocess.run(['python', script_name], capture_output=True, text=True)
+            result = subprocess.run([sys.executable, script_name], capture_output=True, text=True)
             if result.returncode == 0:
                 print("Script ran successfully!")
                 print("Output:", result.stdout)
